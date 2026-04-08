@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+  <title>⚽ サプリ出場トラッカー</title>
+  <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', sans-serif; }
+
+    .stripe-bg {
+      background: repeating-linear-gradient(
+        180deg,
+        #15803d 0px, #15803d 50px,
+        #166534 50px, #166534 100px
+      );
+    }
+
+    @keyframes pop {
+      0%   { transform: scale(0.6); opacity: 0; }
+      70%  { transform: scale(1.05); }
+      100% { transform: scale(1); opacity: 1; }
+    }
+    .pop { animation: pop 0.4s cubic-bezier(0.34, 1.56, 0.64, 1); }
+
+    @keyframes pulse-glow {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.7), 0 8px 32px rgba(0,0,0,0.25); }
+      50%       { box-shadow: 0 0 0 18px rgba(74, 222, 128, 0), 0 8px 32px rgba(0,0,0,0.25); }
+    }
+    .pulse-glow { animation: pulse-glow 2s ease-in-out infinite; }
+
+    @keyframes slideDown {
+      from { opacity: 0; transform: translateY(-12px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+    .slide-down { animation: slideDown 0.35s ease-out; }
+
+    @keyframes fadeIn {
+      from { opacity: 0; }
+      to   { opacity: 1; }
+    }
+    .fade-in { animation: fadeIn 0.3s ease-out; }
+
+    @keyframes bounceBall {
+      0%, 100% { transform: translateY(0); }
+      50%       { transform: translateY(-10px); }
+    }
+    .bounce-ball { animation: bounceBall 1.1s ease-in-out infinite; }
+
+    @keyframes celebSpin {
+      0%   { transform: rotate(0deg) scale(1); }
+      25%  { transform: rotate(-8deg) scale(1.15); }
+      75%  { transform: rotate(8deg) scale(1.15); }
+      100% { transform: rotate(0deg) scale(1); }
+    }
+    .celeb-spin { animation: celebSpin 0.5s ease-in-out 3; }
+
+    input[type="time"]::-webkit-calendar-picker-indicator { cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef } = React;
+
+    /* ─────────────── Constants ─────────────── */
+    const KEYS = {
+      PROFILE:    'sp_profile',
+      SUPPS:      'sp_supplements',
+      RECORDS:    'sp_records',
+      NOTIF_TIME: 'sp_notif_time',
+      CEL_DATE:   'sp_cel_date',
+    };
+
+    const MESSAGES = [
+      '💊 自分の体のために、今日もサプリを飲もう',
+      '⚽ 明日の試合で活躍するために、サプリを忘れずに！',
+      '🔥 継続は力なり。今日も一粒、未来の自分への投資',
+      '💪 強い体はコツコツ作られる。さあ、サプリの時間！',
+      '🌙 今日も一日お疲れさま。サプリを飲んで体をいたわろう',
+      '🏆 チャンピオンは小さな習慣を欠かさない。今日もサプリを！',
+      '🌟 毎日の努力が、いつか大きな結果になる。— C・ロナウド',
+      '⭐ 成功への近道はない。毎日の積み重ねだけだ。— L・メッシ',
+      '🦁 自分の限界は、自分で決めるな。— Z・イブラヒモビッチ',
+      '🎯 プロとは、準備がすべて。体を整えることから始まる。— カカ',
+      '💫 夢を現実にするのは、毎日の小さな選択だ。— ネイマール',
+      '🚀 諦めない者だけが頂点に立てる。今日も続けよう！— T・アンリ',
+      '🌈 試合に勝つより、自分に勝つほうが難しい。— ジネディーヌ・ジダン',
+    ];
+
+    /* ─────────────── Helpers ─────────────── */
+    const toDateStr = (d) => {
+      const dt = d || new Date();
+      return `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,'0')}-${String(dt.getDate()).padStart(2,'0')}`;
+    };
+
+    const calcStreak = (records) => {
+      const today = new Date();
+      const todayStr = toDateStr(today);
+      let streak = 0;
+      const d = new Date(today);
+      if (!records[todayStr]) d.setDate(d.getDate() - 1);
+      while (true) {
+        const s = toDateStr(d);
+        if (records[s]) { streak++; d.setDate(d.getDate() - 1); }
+        else break;
+      }
+      return streak;
+    };
+
+    const calcBestStreak = (records) => {
+      const dates = Object.keys(records).filter(k => records[k]).sort();
+      if (!dates.length) return 0;
+      let best = 1, cur = 1;
+      for (let i = 1; i < dates.length; i++) {
+        const diff = (new Date(dates[i]) - new Date(dates[i-1])) / 86400000;
+        cur = diff === 1 ? cur + 1 : 1;
+        best = Math.max(best, cur);
+      }
+      return best;
+    };
+
+    const lsGet = (key, fallback = null) => {
+      try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; }
+      catch { return fallback; }
+    };
+    const lsSet = (key, val) => { try { localStorage.setItem(key, JSON.stringify(val)); } catch {} };
+
+    /* ─────────────── Setup Screen ─────────────── */
+    const SetupScreen = ({ onComplete }) => {
+      const [step, setStep] = useState(1);
+      const [name, setName] = useState('');
+      const [num,  setNum]  = useState('');
+      const [s1,   setS1]   = useState('');
+      const [s2,   setS2]   = useState('');
+
+      const goNext = () => {
+        if (step === 1 && name.trim() && num) setStep(2);
+        else if (step === 2 && s1.trim()) {
+          const supps = [{ id: 1, name: s1.trim() }];
+          if (s2.trim()) supps.push({ id: 2, name: s2.trim() });
+          onComplete({ name: name.trim(), number: String(num) }, supps);
+        }
+      };
+
+      return (
+        <div className="min-h-screen stripe-bg flex items-center justify-center p-4">
+          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+            <div className="w-72 h-72 rounded-full border-4 border-white opacity-10"></div>
+            <div className="absolute w-4 h-4 rounded-full bg-white opacity-10"></div>
+          </div>
+
+          <div className="relative bg-white rounded-3xl p-8 w-full max-w-sm shadow-2xl pop">
+            <div className="text-center mb-7">
+              <div className="text-6xl bounce-ball mb-3">⚽</div>
+              <h1 className="text-2xl font-black text-green-700">
+                {step === 1 ? '選手登録' : 'サプリ登録'}
+              </h1>
+              <p className="text-gray-400 text-sm mt-1">
+                {step === 1 ? 'あなたの選手情報を入力してください' : '毎晩飲むサプリを登録しよう'}
+              </p>
+              <div className="flex justify-center gap-2 mt-3">
+                <div className={`w-8 h-1.5 rounded-full transition-all ${step === 1 ? 'bg-green-500' : 'bg-green-200'}`}></div>
+                <div className={`w-8 h-1.5 rounded-full transition-all ${step === 2 ? 'bg-green-500' : 'bg-green-200'}`}></div>
+              </div>
+            </div>
+
+            {step === 1 ? (
+              <div className="space-y-4">
+                <div>
+                  <label className="text-xs font-black text-gray-500 uppercase tracking-wide block mb-1.5">選手名</label>
+                  <input type="text" value={name} onChange={e => setName(e.target.value)}
+                    placeholder="例：田中" onKeyDown={e => e.key === 'Enter' && goNext()}
+                    className="w-full border-2 border-green-200 rounded-2xl px-4 py-3 text-lg font-bold focus:outline-none focus:border-green-500 transition-colors" />
+                </div>
+                <div>
+                  <label className="text-xs font-black text-gray-500 uppercase tracking-wide block mb-1.5">背番号</label>
+                  <input type="number" value={num} onChange={e => setNum(e.target.value)}
+                    placeholder="例：7" min="1" max="99" onKeyDown={e => e.key === 'Enter' && goNext()}
+                    className="w-full border-2 border-green-200 rounded-2xl px-4 py-3 text-lg font-bold focus:outline-none focus:border-green-500 transition-colors" />
+                </div>
+                <button onClick={goNext} disabled={!name.trim() || !num}
+                  className="w-full bg-green-600 text-white py-4 rounded-2xl font-black text-lg disabled:opacity-40 hover:bg-green-700 active:scale-95 transition-all shadow-lg mt-2">
+                  次へ →
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <div>
+                  <label className="text-xs font-black text-gray-500 uppercase tracking-wide block mb-1.5">サプリ 1（必須）</label>
+                  <input type="text" value={s1} onChange={e => setS1(e.target.value)}
+                    placeholder="例：マルチビタミン" onKeyDown={e => e.key === 'Enter' && goNext()}
+                    className="w-full border-2 border-green-200 rounded-2xl px-4 py-3 text-base font-bold focus:outline-none focus:border-green-500 transition-colors" />
+                </div>
+                <div>
+                  <label className="text-xs font-black text-gray-500 uppercase tracking-wide block mb-1.5">サプリ 2（任意）</label>
+                  <input type="text" value={s2} onChange={e => setS2(e.target.value)}
+                    placeholder="例：プロテイン" onKeyDown={e => e.key === 'Enter' && goNext()}
+                    className="w-full border-2 border-green-200 rounded-2xl px-4 py-3 text-base font-bold focus:outline-none focus:border-green-500 transition-colors" />
+                </div>
+                <div className="flex gap-3 mt-2">
+                  <button onClick={() => setStep(1)}
+                    className="flex-1 border-2 border-green-300 text-green-700 py-3 rounded-2xl font-black text-base hover:bg-green-50 active:scale-95 transition-all">
+                    ← 戻る
+                  </button>
+                  <button onClick={goNext} disabled={!s1.trim()}
+                    className="flex-1 bg-green-600 text-white py-3 rounded-2xl font-black text-base disabled:opacity-40 hover:bg-green-700 active:scale-95 transition-all shadow-lg">
+                    🚀 スタート！
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    };
+
+    /* ─────────────── Celebration Popup ─────────────── */
+    const CelebrationPopup = ({ streak, onClose }) => (
+      <div className="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center z-50 fade-in p-4">
+        <div className="bg-white rounded-3xl p-8 w-full max-w-xs text-center shadow-2xl pop">
+          <div className="text-7xl mb-3 celeb-spin">🎉</div>
+          <h2 className="text-xl font-black text-green-700 mb-1">おめでとう！</h2>
+          <div className="text-7xl font-black text-green-600 leading-none my-4">{streak}</div>
+          <p className="text-2xl font-black text-gray-700 mb-3">日連続継続中！</p>
+          <div className="text-3xl mb-4">⚽ ⚽ ⚽</div>
+          <p className="text-sm text-gray-400 mb-6 leading-relaxed">
+            あなたは今日もフィールドに<br/>立ち続けています！<br/>この調子で続けよう！
+          </p>
+          <button onClick={onClose}
+            className="w-full bg-green-600 text-white py-3.5 rounded-2xl font-black text-lg hover:bg-green-700 active:scale-95 transition-all shadow-lg">
+            よし、今日もやるぞ！⚽
+          </button>
+        </div>
+      </div>
+    );
+
+    /* ─────────────── Calendar ─────────────── */
+    const Calendar = ({ records, date, onPrev, onNext }) => {
+      const y = date.getFullYear(), m = date.getMonth();
+      const firstDay = new Date(y, m, 1).getDay();
+      const daysInMonth = new Date(y, m + 1, 0).getDate();
+      const todayStr = toDateStr();
+      const MONTHS = ['1月','2月','3月','4月','5月','6月','7月','8月','9月','10月','11月','12月'];
+      const DAYS = ['日','月','火','水','木','金','土'];
+
+      const cells = [];
+      for (let i = 0; i < firstDay; i++) cells.push(null);
+      for (let d = 1; d <= daysInMonth; d++) cells.push(d);
+
+      return (
+        <div className="bg-white rounded-2xl p-4 shadow-lg">
+          <div className="flex items-center justify-between mb-3">
+            <button onClick={onPrev}
+              className="w-9 h-9 rounded-full bg-green-100 text-green-700 font-black text-lg flex items-center justify-center hover:bg-green-200 active:scale-90 transition-all">
+              ‹
+            </button>
+            <span className="font-black text-gray-700 text-base">{y}年 {MONTHS[m]}</span>
+            <button onClick={onNext}
+              className="w-9 h-9 rounded-full bg-green-100 text-green-700 font-black text-lg flex items-center justify-center hover:bg-green-200 active:scale-90 transition-all">
+              ›
+            </button>
+          </div>
+
+          <div className="grid grid-cols-7 mb-1">
+            {DAYS.map((d, i) => (
+              <div key={d} className={`text-center text-xs font-bold py-1 ${i===0?'text-red-400':i===6?'text-blue-400':'text-gray-400'}`}>{d}</div>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-7 gap-0.5">
+            {cells.map((day, i) => {
+              if (!day) return <div key={`e${i}`} className="aspect-square" />;
+              const ds = `${y}-${String(m+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
+              const isToday = ds === todayStr;
+              const taken  = !!records[ds];
+              const missed = ds < todayStr && !taken;
+
+              return (
+                <div key={ds} className={`aspect-square flex flex-col items-center justify-center rounded-xl text-xs transition-all
+                  ${isToday  ? 'ring-2 ring-green-500 bg-green-50' :
+                    taken    ? 'bg-green-50' :
+                    missed   ? 'bg-red-50'   : 'bg-gray-50'}
+                `}>
+                  <span className={`text-xs font-bold leading-none ${isToday ? 'text-green-600 font-black' : taken ? 'text-green-500' : missed ? 'text-red-300' : 'text-gray-400'}`}>
+                    {day}
+                  </span>
+                  {taken  ? <span className="text-sm leading-none mt-0.5">⚽</span> :
+                   missed ? <span className="text-sm leading-none mt-0.5">🪑</span> : null}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="flex justify-center gap-6 mt-3 text-xs text-gray-400">
+            <span className="flex items-center gap-1"><span>⚽</span> 飲んだ日</span>
+            <span className="flex items-center gap-1"><span>🪑</span> 飲み忘れ</span>
+          </div>
+        </div>
+      );
+    };
+
+    /* ─────────────── Settings Screen ─────────────── */
+    const SettingsScreen = ({ profile, supplements, notifTime, onSave, onBack }) => {
+      const [name, setName] = useState(profile.name);
+      const [num,  setNum]  = useState(profile.number);
+      const [s1,   setS1]   = useState(supplements[0]?.name || '');
+      const [s2,   setS2]   = useState(supplements[1]?.name || '');
+      const [time, setTime] = useState(notifTime);
+      const [saved, setSaved] = useState(false);
+
+      const save = () => {
+        if (!name.trim() || !num || !s1.trim()) return;
+        const supps = [{ id: 1, name: s1.trim() }];
+        if (s2.trim()) supps.push({ id: 2, name: s2.trim() });
+        onSave({ name: name.trim(), number: String(num) }, supps, time);
+        setSaved(true);
+        setTimeout(() => setSaved(false), 1500);
+      };
+
+      return (
+        <div className="min-h-screen stripe-bg">
+          <div className="max-w-sm mx-auto px-4 pt-6 pb-10">
+            <button onClick={onBack} className="text-white font-bold flex items-center gap-1 mb-5 hover:text-green-200 transition-colors">
+              ← 戻る
+            </button>
+            <div className="bg-white rounded-3xl p-6 shadow-2xl">
+              <h2 className="text-xl font-black text-green-700 text-center mb-6">⚙️ 設定</h2>
+
+              <div className="space-y-5">
+                <section>
+                  <h3 className="text-xs font-black text-gray-400 uppercase tracking-widest mb-3">選手情報</h3>
+                  <div className="space-y-3">
+                    <input type="text" value={name} onChange={e => setName(e.target.value)} placeholder="選手名"
+                      className="w-full border-2 border-green-200 rounded-xl px-3 py-2.5 font-bold focus:outline-none focus:border-green-500 transition-colors" />
+                    <input type="number" value={num} onChange={e => setNum(e.target.value)} placeholder="背番号" min="1" max="99"
+                      className="w-full border-2 border-green-200 rounded-xl px-3 py-2.5 font-bold focus:outline-none focus:border-green-500 transition-colors" />
+                  </div>
+                </section>
+
+                <section>
+                  <h3 className="text-xs font-black text-gray-400 uppercase tracking-widest mb-3">サプリ</h3>
+                  <div className="space-y-3">
+                    <input type="text" value={s1} onChange={e => setS1(e.target.value)} placeholder="サプリ 1（必須）"
+                      className="w-full border-2 border-green-200 rounded-xl px-3 py-2.5 font-bold focus:outline-none focus:border-green-500 transition-colors" />
+                    <input type="text" value={s2} onChange={e => setS2(e.target.value)} placeholder="サプリ 2（任意）"
+                      className="w-full border-2 border-green-200 rounded-xl px-3 py-2.5 font-bold focus:outline-none focus:border-green-500 transition-colors" />
+                  </div>
+                </section>
+
+                <section>
+                  <h3 className="text-xs font-black text-gray-400 uppercase tracking-widest mb-3">通知設定</h3>
+                  <input type="time" value={time} onChange={e => setTime(e.target.value)}
+                    className="w-full border-2 border-green-200 rounded-xl px-3 py-2.5 font-bold focus:outline-none focus:border-green-500 transition-colors" />
+                </section>
+
+                <button onClick={save} disabled={!name.trim() || !num || !s1.trim()}
+                  className={`w-full py-3.5 rounded-2xl font-black text-lg transition-all active:scale-95 shadow-lg disabled:opacity-40
+                    ${saved ? 'bg-blue-500 text-white' : 'bg-green-600 text-white hover:bg-green-700'}`}>
+                  {saved ? '✓ 保存しました！' : '保存する'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    };
+
+    /* ─────────────── Main App ─────────────── */
+    const App = () => {
+      const [profile,    setProfile]    = useState(null);
+      const [supplements, setSupplements] = useState([]);
+      const [records,    setRecords]    = useState({});
+      const [notifTime,  setNotifTime]  = useState('21:00');
+      const [screen,     setScreen]     = useState('main');
+      const [showCeleb,  setShowCeleb]  = useState(false);
+      const [celebStreak, setCelebStreak] = useState(0);
+      const [showDone,   setShowDone]   = useState(false);
+      const [calDate,    setCalDate]    = useState(new Date());
+      const [notifPerm,  setNotifPerm]  = useState('default');
+      const timerRef    = useRef(null);
+      const lastNotifRef = useRef('');
+
+      /* Load from localStorage */
+      useEffect(() => {
+        const p = lsGet(KEYS.PROFILE);
+        const s = lsGet(KEYS.SUPPS, []);
+        const r = lsGet(KEYS.RECORDS, {});
+        const t = lsGet(KEYS.NOTIF_TIME);
+
+        if (p) setProfile(p);
+        if (s.length) setSupplements(s);
+        if (t) setNotifTime(t);
+        setRecords(r);
+
+        /* Celebration check (once per day) */
+        const todayStr = toDateStr();
+        const lastCel  = lsGet(KEYS.CEL_DATE, '');
+        if (lastCel !== todayStr) {
+          const yesterday = new Date();
+          yesterday.setDate(yesterday.getDate() - 1);
+          const yStr = toDateStr(yesterday);
+          if (r[yStr]) {
+            const streak = calcStreak(r);
+            if (streak >= 2) {
+              setCelebStreak(streak);
+              setShowCeleb(true);
+              lsSet(KEYS.CEL_DATE, todayStr);
+            }
+          }
+        }
+
+        if ('Notification' in window) setNotifPerm(Notification.permission);
+      }, []);
+
+      /* Notification timer — checks every 20 s */
+      useEffect(() => {
+        if (timerRef.current) clearInterval(timerRef.current);
+        timerRef.current = setInterval(() => {
+          const now = new Date();
+          const hhmm = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
+          const todayStr = toDateStr();
+          if (hhmm === notifTime && lastNotifRef.current !== todayStr) {
+            const recs = lsGet(KEYS.RECORDS, {});
+            if (!recs[todayStr] && 'Notification' in window && Notification.permission === 'granted') {
+              const msg = MESSAGES[Math.floor(Math.random() * MESSAGES.length)];
+              new Notification('⚽ サプリの時間！', {
+                body: msg,
+                icon: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y=".9em" font-size="90">⚽</text></svg>',
+              });
+            }
+            lastNotifRef.current = todayStr;
+          }
+        }, 20000);
+        return () => clearInterval(timerRef.current);
+      }, [notifTime]);
+
+      const handleSetupComplete = (p, s) => {
+        setProfile(p); setSupplements(s);
+        lsSet(KEYS.PROFILE, p); lsSet(KEYS.SUPPS, s);
+      };
+
+      const handleTake = () => {
+        const todayStr = toDateStr();
+        const newRecs  = { ...records, [todayStr]: true };
+        setRecords(newRecs);
+        lsSet(KEYS.RECORDS, newRecs);
+        setShowDone(true);
+        setTimeout(() => setShowDone(false), 3500);
+      };
+
+      const handleSettingsSave = (p, s, t) => {
+        setProfile(p); setSupplements(s); setNotifTime(t);
+        lsSet(KEYS.PROFILE, p); lsSet(KEYS.SUPPS, s); lsSet(KEYS.NOTIF_TIME, t);
+        setScreen('main');
+      };
+
+      const requestNotif = async () => {
+        if ('Notification' in window) {
+          const perm = await Notification.requestPermission();
+          setNotifPerm(perm);
+        }
+      };
+
+      /* Route */
+      if (!profile) return <SetupScreen onComplete={handleSetupComplete} />;
+      if (screen === 'settings') return (
+        <SettingsScreen profile={profile} supplements={supplements} notifTime={notifTime}
+          onSave={handleSettingsSave} onBack={() => setScreen('main')} />
+      );
+
+      const todayStr  = toDateStr();
+      const todayDone = !!records[todayStr];
+      const streak    = calcStreak(records);
+      const best      = calcBestStreak(records);
+      const total     = Object.values(records).filter(Boolean).length;
+
+      return (
+        <div className="min-h-screen stripe-bg">
+          {showCeleb && <CelebrationPopup streak={celebStreak} onClose={() => setShowCeleb(false)} />}
+
+          <div className="max-w-sm mx-auto px-4 pb-10">
+
+            {/* ── Header ── */}
+            <div className="flex items-center justify-between pt-6 pb-4">
+              <div>
+                <h1 className="text-white font-black text-xl tracking-tight">⚽ サプリ出場記録</h1>
+                <p className="text-green-300 text-xs mt-0.5">毎日の積み重ねが、未来の勝利へ</p>
+              </div>
+              <button onClick={() => setScreen('settings')}
+                className="w-10 h-10 rounded-full bg-white bg-opacity-20 text-xl flex items-center justify-center hover:bg-opacity-30 active:scale-90 transition-all">
+                ⚙️
+              </button>
+            </div>
+
+            {/* ── Profile Card ── */}
+            <div className="relative bg-gradient-to-br from-green-800 via-green-700 to-green-900 rounded-3xl p-5 mb-4 shadow-2xl overflow-hidden">
+              {/* giant watermark number */}
+              <div className="absolute right-1 bottom-[-10px] text-white font-black opacity-[0.08] select-none leading-none pointer-events-none"
+                style={{ fontSize: '130px' }}>
+                {profile.number}
+              </div>
+              {/* top/bottom border lines */}
+              <div className="absolute top-0 left-0 right-0 h-0.5 bg-white opacity-20 rounded-t-3xl"></div>
+              <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-white opacity-20 rounded-b-3xl"></div>
+
+              <div className="relative z-10 flex justify-between items-start">
+                <div>
+                  <div className="text-green-300 text-xs font-black tracking-widest mb-1">PLAYER</div>
+                  <div className="text-white font-black text-4xl leading-none">#{profile.number}</div>
+                  <div className="text-white font-black text-2xl mt-1">{profile.name}</div>
+                </div>
+                <div className="text-right">
+                  <div className="text-green-300 text-xs font-black tracking-widest mb-1">SUPPLEMENT</div>
+                  {supplements.map(s => (
+                    <div key={s.id} className="text-green-100 text-sm font-bold">💊 {s.name}</div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="relative z-10 mt-4">
+                <span className={`inline-block px-4 py-1.5 rounded-full text-xs font-black shadow
+                  ${todayDone ? 'bg-green-400 text-green-900' : 'bg-yellow-400 text-yellow-900'}`}>
+                  {todayDone ? '✓ 本日出場済み' : '⚠ 本日未出場'}
+                </span>
+              </div>
+            </div>
+
+            {/* ── Stats Row ── */}
+            <div className="grid grid-cols-3 gap-3 mb-4">
+              <div className="bg-white rounded-2xl p-3 text-center shadow-lg">
+                <div className="text-2xl">🔥</div>
+                <div className="text-3xl font-black text-orange-500 leading-tight">{streak}</div>
+                <div className="text-xs text-gray-400 font-bold mt-0.5">連続日数</div>
+              </div>
+              <div className="bg-white rounded-2xl p-3 text-center shadow-lg">
+                <div className="text-2xl">🏆</div>
+                <div className="text-3xl font-black text-yellow-500 leading-tight">{best}</div>
+                <div className="text-xs text-gray-400 font-bold mt-0.5">最高記録</div>
+              </div>
+              <div className="bg-white rounded-2xl p-3 text-center shadow-lg">
+                <div className="text-2xl">⚽</div>
+                <div className="text-3xl font-black text-green-500 leading-tight">{total}</div>
+                <div className="text-xs text-gray-400 font-bold mt-0.5">総出場数</div>
+              </div>
+            </div>
+
+            {/* ── Main Action Button ── */}
+            <div className="mb-4">
+              {todayDone ? (
+                <div className="bg-gradient-to-r from-green-500 to-emerald-600 rounded-3xl p-6 text-center shadow-xl slide-down">
+                  <div className="text-5xl mb-2 bounce-ball">⚽</div>
+                  <div className="text-white font-black text-2xl">今日の出場完了！</div>
+                  <div className="text-green-100 text-sm mt-2">素晴らしい！明日も続けよう 💪</div>
+                </div>
+              ) : (
+                <button onClick={handleTake}
+                  className="w-full bg-gradient-to-r from-green-500 to-emerald-500 rounded-3xl p-7 text-center shadow-xl pulse-glow hover:scale-[1.03] active:scale-95 transition-transform select-none">
+                  <div className="text-6xl mb-2">💊</div>
+                  <div className="text-white font-black text-2xl">✅ 飲んだ！</div>
+                  <div className="text-green-100 text-sm mt-1">タップして今日の記録を保存</div>
+                </button>
+              )}
+
+              {showDone && (
+                <div className="mt-3 bg-yellow-300 rounded-2xl px-4 py-3 text-center slide-down shadow">
+                  <span className="font-black text-yellow-900">🎊 今日もフィールドに立った！<br/>ストリーク継続中！</span>
+                </div>
+              )}
+            </div>
+
+            {/* ── Notification Banner ── */}
+            {notifPerm !== 'granted' && (
+              <div className="bg-white rounded-2xl p-4 mb-4 shadow-lg border-l-4 border-yellow-400">
+                <div className="flex items-start gap-3">
+                  <span className="text-2xl mt-0.5">🔔</span>
+                  <div className="flex-1">
+                    <p className="text-sm font-black text-gray-700">通知を有効にしよう！</p>
+                    <p className="text-xs text-gray-400 mb-2.5">毎日 {notifTime} にリマインドを受け取れます</p>
+                    <button onClick={requestNotif}
+                      className="bg-yellow-400 text-yellow-900 font-black px-4 py-1.5 rounded-xl text-sm hover:bg-yellow-500 active:scale-95 transition-all">
+                      通知を許可する
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* ── Calendar ── */}
+            <Calendar
+              records={records}
+              date={calDate}
+              onPrev={() => setCalDate(d => { const n = new Date(d); n.setMonth(n.getMonth()-1); return n; })}
+              onNext={() => setCalDate(d => { const n = new Date(d); n.setMonth(n.getMonth()+1); return n; })}
+            />
+
+            <p className="text-center text-green-400 text-xs mt-5 opacity-60">⚽ 毎晩サプリを飲む＝試合に出て活躍する</p>
+          </div>
+        </div>
+      );
+    };
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>
